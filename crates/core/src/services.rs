@@ -119,54 +119,41 @@ impl ServiceAction {
             ServiceAction::Kick { .. } => ActionKind::Kick,
         }
     }
-
-    /// An action of `kind` with empty fields.
-    fn sample(kind: ActionKind) -> ServiceAction {
-        let s = String::new;
-        match kind {
-            ActionKind::Identify => ServiceAction::Identify { account: s(), password: s() },
-            ActionKind::Register => ServiceAction::Register { password: s(), email: s() },
-            ActionKind::Verify => ServiceAction::Verify { account: s(), code: s() },
-            ActionKind::NickInfo => ServiceAction::NickInfo { nick: s() },
-            ActionKind::Regain => ServiceAction::Regain { nick: s() },
-            ActionKind::XLogin => ServiceAction::XLogin { username: s(), password: s(), totp: None },
-            ActionKind::Op => ServiceAction::Op { channel: s(), nick: s() },
-            ActionKind::Deop => ServiceAction::Deop { channel: s(), nick: s() },
-            ActionKind::Voice => ServiceAction::Voice { channel: s(), nick: s() },
-            ActionKind::Devoice => ServiceAction::Devoice { channel: s(), nick: s() },
-            ActionKind::Topic => ServiceAction::Topic { channel: s(), text: s() },
-            ActionKind::ChanInfo => ServiceAction::ChanInfo { channel: s() },
-            ActionKind::AccessList => ServiceAction::AccessList { channel: s() },
-            ActionKind::AccessAdd => ServiceAction::AccessAdd { channel: s(), account: s(), level: s() },
-            ActionKind::ChanRegister => ServiceAction::ChanRegister { channel: s() },
-            ActionKind::Invite => ServiceAction::Invite { channel: s() },
-            ActionKind::Unban => ServiceAction::Unban { channel: s(), mask: s() },
-            ActionKind::Ban => ServiceAction::Ban { channel: s(), mask: s(), duration: s(), level: s(), reason: s() },
-            ActionKind::Kick => ServiceAction::Kick { channel: s(), mask: s(), reason: s() },
-        }
-    }
 }
 
 /// Whether `build` supports actions of `kind` for `flavor`.
 pub fn supports(flavor: ServicesFlavor, kind: ActionKind) -> bool {
-    build(flavor, &ServiceAction::sample(kind)).is_ok()
+    use ActionKind as K;
+    use ServicesFlavor as F;
+    match kind {
+        K::Identify | K::Regain | K::ChanRegister => matches!(flavor, F::Atheme | F::Anope | F::Generic),
+        K::Register => !matches!(flavor, F::Undernet | F::None),
+        K::Deop | K::Devoice => !matches!(flavor, F::QuakeNet | F::None),
+        K::Verify => matches!(flavor, F::Atheme | F::Anope),
+        K::XLogin | K::Kick => flavor == F::Undernet,
+        K::Ban => matches!(flavor, F::Undernet | F::QuakeNet),
+        K::NickInfo | K::Op | K::Voice | K::Topic | K::ChanInfo | K::AccessList | K::AccessAdd | K::Invite | K::Unban => {
+            flavor != F::None
+        }
+    }
 }
 
 /// The one PRIVMSG that performs `action` with `flavor` services.
 pub fn build(flavor: ServicesFlavor, action: &ServiceAction) -> Result<Message, Unsupported> {
     use ServiceAction as A;
     use ServicesFlavor as F;
+    if !supports(flavor, action.kind()) {
+        return Err(Unsupported);
+    }
     let (target, text) = match flavor {
-        F::None => return Err(Unsupported),
+        F::None => unreachable!("the services flavor was checked"),
         F::Atheme | F::Anope | F::Generic => {
             let anope = flavor == F::Anope;
             match action {
                 A::Identify { account, password } => return Ok(nickserv_identify(account, password)),
                 A::Register { password, email } => ("NickServ", format!("REGISTER {password} {email}")),
                 A::Verify { code, .. } if anope => ("NickServ", format!("CONFIRM {code}")),
-                A::Verify { account, code } if flavor == F::Atheme => {
-                    ("NickServ", format!("VERIFY REGISTER {account} {code}"))
-                }
+                A::Verify { account, code } => ("NickServ", format!("VERIFY REGISTER {account} {code}")),
                 A::NickInfo { nick } => ("NickServ", format!("INFO {nick}")),
                 A::Regain { nick } => match flavor {
                     F::Atheme => ("NickServ", format!("REGAIN {nick}")),
@@ -188,7 +175,7 @@ pub fn build(flavor: ServicesFlavor, action: &ServiceAction) -> Result<Message, 
                 A::ChanRegister { channel } => ("ChanServ", format!("REGISTER {channel}")),
                 A::Invite { channel } => ("ChanServ", format!("INVITE {channel}")),
                 A::Unban { channel, .. } => ("ChanServ", format!("UNBAN {channel}")),
-                A::Verify { .. } | A::XLogin { .. } | A::Ban { .. } | A::Kick { .. } => return Err(Unsupported),
+                _ => unreachable!("the service action was checked"),
             }
         }
         F::Undernet => match action {
@@ -208,17 +195,13 @@ pub fn build(flavor: ServicesFlavor, action: &ServiceAction) -> Result<Message, 
                 ("X", format!("ban {channel} {mask}{}{}{}", opt(duration), opt(level), opt(reason)))
             }
             A::Kick { channel, mask, reason } => ("X", format!("kick {channel} {mask}{}", opt(reason))),
-            A::Identify { .. } | A::Register { .. } | A::Verify { .. } | A::Regain { .. } | A::ChanRegister { .. } => {
-                return Err(Unsupported);
-            }
+            _ => unreachable!("the service action was checked"),
         },
         F::QuakeNet => match action {
             A::Register { email, .. } => ("Q", format!("HELLO {email} {email}")),
             A::NickInfo { nick } => ("Q", format!("WHOIS {nick}")),
             A::Op { channel, nick } => ("Q", format!("OP {channel} {nick}")),
-            A::Deop { channel, nick } => ("Q", format!("DEOP {channel} {nick}")),
             A::Voice { channel, nick } => ("Q", format!("VOICE {channel} {nick}")),
-            A::Devoice { channel, nick } => ("Q", format!("DEVOICE {channel} {nick}")),
             A::Topic { channel, text } => ("Q", format!("SETTOPIC {channel} {text}")),
             A::ChanInfo { channel } => ("Q", format!("CHANFLAGS {channel}")),
             A::AccessList { channel } => ("Q", format!("CHANLEV {channel}")),
@@ -234,12 +217,7 @@ pub fn build(flavor: ServicesFlavor, action: &ServiceAction) -> Result<Message, 
             A::Ban { channel, mask, duration, reason, .. } => {
                 ("Q", format!("TEMPBAN {channel} {mask} {duration}{}", opt(reason)))
             }
-            A::Identify { .. }
-            | A::Verify { .. }
-            | A::Regain { .. }
-            | A::XLogin { .. }
-            | A::ChanRegister { .. }
-            | A::Kick { .. } => return Err(Unsupported),
+            _ => unreachable!("the service action was checked"),
         },
     };
     Ok(privmsg(target, text))
@@ -292,7 +270,7 @@ mod tests {
             ),
             (
                 A::Deop { channel: s("#c"), nick: s("n") },
-                [Some("PRIVMSG ChanServ :DEOP #c n"), Some("PRIVMSG ChanServ :DEOP #c n"), Some("PRIVMSG X :deop #c n"), Some("PRIVMSG Q :DEOP #c n"), Some("PRIVMSG ChanServ :DEOP #c n")],
+                [Some("PRIVMSG ChanServ :DEOP #c n"), Some("PRIVMSG ChanServ :DEOP #c n"), Some("PRIVMSG X :deop #c n"), None, Some("PRIVMSG ChanServ :DEOP #c n")],
             ),
             (
                 A::Voice { channel: s("#c"), nick: s("n") },
@@ -300,7 +278,7 @@ mod tests {
             ),
             (
                 A::Devoice { channel: s("#c"), nick: s("n") },
-                [Some("PRIVMSG ChanServ :DEVOICE #c n"), Some("PRIVMSG ChanServ :DEVOICE #c n"), Some("PRIVMSG X :devoice #c n"), Some("PRIVMSG Q :DEVOICE #c n"), Some("PRIVMSG ChanServ :DEVOICE #c n")],
+                [Some("PRIVMSG ChanServ :DEVOICE #c n"), Some("PRIVMSG ChanServ :DEVOICE #c n"), Some("PRIVMSG X :devoice #c n"), None, Some("PRIVMSG ChanServ :DEVOICE #c n")],
             ),
             (
                 A::Topic { channel: s("#c"), text: s("t u") },
