@@ -1,0 +1,20 @@
+[package]
+name = "yap-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+name = "yap_core"
+
+[dependencies]
+base64 = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["clock", "serde", "wasmbind"] }
+hmac = "0.12"
+linkify = "0.10"
+serde = { version = "1", features = ["derive"] }
+sha2 = "0.10"
+tl = "0.7"
+toml = "0.9"
+url = { version = "2", features = ["serde"] }

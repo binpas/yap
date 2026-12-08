@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>yap</title>
+<link rel="icon" type="image/png" href="favicon.png">
+<!-- GitHub Pages cannot send COOP/COEP headers; this worker adds them so wasm threads work. -->
+<script src="coi-serviceworker.js"></script>
+</head>
+<body style="margin:0;background:#16161a;height:100vh">
+<script type="module">import init from './yap.js'; init();</script>
+</body>
+</html>
