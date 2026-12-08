@@ -1,0 +1,309 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Builds and smoke-tests yap for Linux (AppImage), Windows (zip + installer), macOS (universal DMG) and the web
+# (deployed to GitHub Pages from main), plus the yap-gateway. A tag vX.Y.Z (matching Cargo.toml) publishes a release
+# and the gateway container image.
+name: Build
+
+on: [push, pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install dependencies
+        run: packaging/linux/install-build-deps.sh
+      - name: Core and gateway tests
+        run: cargo test --locked -p yap-core -p yap-gateway
+      - name: App tests
+        run: xvfb-run -a cargo test --locked -p yap --features test-support
+
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Version
+        run: packaging/version.sh >> "$GITHUB_ENV"
+      - name: Install dependencies
+        run: packaging/linux/install-build-deps.sh
+      - name: Build
+        run: cargo build --locked --release -p yap
+      - name: Build the AppImage
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/appimagetool" https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x "$RUNNER_TEMP/appimagetool"
+          APPIMAGETOOL="$RUNNER_TEMP/appimagetool" packaging/linux/build-appimage.sh target/release/yap
+      - name: Smoke-test the AppImage
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          appimage=build/yap-$YAP_VERSION-x86_64.AppImage
+          # Without FUSE the runtime extracts the AppImage and runs yap as its child, then exits with it.
+          out=$(APPIMAGE_EXTRACT_AND_RUN=1 timeout 120 "$appimage" --version)
+          echo "$out"
+          [ "$out" = "yap $YAP_VERSION" ]
+          # The window test runs the extracted AppRun itself, so the PID below is yap and killing it ends it.
+          (cd "$RUNNER_TEMP" && "$GITHUB_WORKSPACE/$appimage" --appimage-extract >/dev/null)
+          export YAP_CONFIG_DIR=$(mktemp -d)
+          timeout -k 10 60 xvfb-run -a -s '-screen 0 1600x1000x24' sh -c "\"$RUNNER_TEMP/squashfs-root/AppRun\" & p=\$!; sleep 10;
+            if kill -0 \$p; then echo 'yap is running after 10 s'; kill \$p; wait \$p; exit 0; else wait \$p; echo \"yap exited: \$?\"; exit 1; fi"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: yap-linux-x86_64
+          path: build/yap-*-x86_64.AppImage
+          if-no-files-found: error
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Version
+        run: packaging/version.sh >> "$GITHUB_ENV"
+      - name: Build and package
+        run: |
+          set -euo pipefail
+          rustc -vV | grep -E '^host: x86_64-pc-windows-msvc$'
+          cargo build --locked --release -p yap
+          ./tools/package-windows.sh target/release/yap.exe
+          mv build/yap-windows-x64.zip "build/yap-$YAP_VERSION-windows-x64.zip"
+      - name: Expand the bundle
+        shell: pwsh
+        run: Expand-Archive -Path "build/yap-$env:YAP_VERSION-windows-x64.zip" -DestinationPath build/yap-windows-x64
+      - name: Smoke-test the packaged app
+        shell: pwsh
+        run: |
+          $env:YAP_CONFIG_DIR = Join-Path $env:RUNNER_TEMP 'yap-test-config'
+          New-Item -ItemType Directory -Force $env:YAP_CONFIG_DIR | Out-Null
+          $bundle = Resolve-Path build/yap-windows-x64
+          $exe = Join-Path $bundle 'yap.exe'
+          function Get-PeSubsystem($path) {
+            $reader = [System.IO.BinaryReader]::new([System.IO.File]::OpenRead($path))
+            try {
+              $reader.BaseStream.Position = 0x3c
+              $peOffset = $reader.ReadUInt32()
+              # The optional header follows the 4-byte signature and 20-byte COFF header.
+              $reader.BaseStream.Position = $peOffset + 24 + 68
+              return $reader.ReadUInt16()
+            } finally {
+              $reader.Dispose()
+            }
+          }
+          if ((Get-PeSubsystem $exe) -ne 2) { throw 'yap.exe is not a Windows GUI executable' }
+          $gui = Start-Process -FilePath $exe -WorkingDirectory $bundle -PassThru
+          try {
+            for ($i = 0; $i -lt 40; $i++) {
+              $gui.Refresh()
+              if ($gui.HasExited) { throw "yap exited at startup: $($gui.ExitCode)" }
+              if ($gui.MainWindowTitle -eq 'yap') { break }
+              Start-Sleep -Milliseconds 250
+            }
+            if ($gui.MainWindowTitle -ne 'yap') { throw 'The yap window did not open' }
+          } finally {
+            if (!$gui.HasExited -and (!$gui.CloseMainWindow() -or !$gui.WaitForExit(5000))) { $gui.Kill() }
+          }
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          $iscc = "$env:ProgramFiles\Inno Setup 7\ISCC.exe"
+          if (!(Test-Path $iscc)) {
+            $setup = Join-Path $env:RUNNER_TEMP 'innosetup.exe'
+            Invoke-WebRequest 'https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe' -OutFile $setup
+            Start-Process $setup -Wait -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/ALLUSERS'
+          }
+          & $iscc /Q "/DVersion=$env:YAP_VERSION" "/DSource=$PWD\build\yap-windows-x64" "/DOutput=$PWD\build" packaging\windows\yap.iss
+          if ($LASTEXITCODE) { throw 'ISCC failed' }
+      - name: Install, check and uninstall
+        shell: pwsh
+        run: |
+          $env:YAP_CONFIG_DIR = Join-Path $env:RUNNER_TEMP 'yap-installed-config'
+          New-Item -ItemType Directory -Force $env:YAP_CONFIG_DIR | Out-Null
+          $setup = Resolve-Path "build/yap-$env:YAP_VERSION-windows-x64-setup.exe"
+          $run = Start-Process $setup -Wait -PassThru -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/CURRENTUSER'
+          if ($run.ExitCode) { throw "The installer failed: $($run.ExitCode)" }
+          $dir = "$env:LOCALAPPDATA\Programs\yap"
+          $gui = Start-Process -FilePath "$dir\yap.exe" -WorkingDirectory $dir -PassThru
+          try {
+            for ($i = 0; $i -lt 40; $i++) {
+              $gui.Refresh()
+              if ($gui.HasExited) { throw "The installed yap exited at startup: $($gui.ExitCode)" }
+              if ($gui.MainWindowTitle -eq 'yap') { break }
+              Start-Sleep -Milliseconds 250
+            }
+            if ($gui.MainWindowTitle -ne 'yap') { throw 'The installed yap window did not open' }
+          } finally {
+            if (!$gui.HasExited -and (!$gui.CloseMainWindow() -or !$gui.WaitForExit(5000))) { $gui.Kill() }
+          }
+          $uninstall = Start-Process "$dir\unins000.exe" -Wait -PassThru -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES'
+          if ($uninstall.ExitCode) { throw "The uninstaller failed: $($uninstall.ExitCode)" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: yap-windows-x64
+          path: |
+            build/yap-*-windows-x64.zip
+            build/yap-*-windows-x64-setup.exe
+          if-no-files-found: error
+
+  macos:
+    runs-on: macos-14
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Version
+        run: packaging/version.sh >> "$GITHUB_ENV"
+      - name: Build the universal binary
+        run: |
+          set -euo pipefail
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          cargo build --locked --release -p yap --target aarch64-apple-darwin
+          cargo build --locked --release -p yap --target x86_64-apple-darwin
+          mkdir -p build
+          lipo -create -output build/yap target/aarch64-apple-darwin/release/yap target/x86_64-apple-darwin/release/yap
+          archs=$(lipo -archs build/yap)
+          echo "$archs"
+          [[ " $archs " == *" x86_64 "* && " $archs " == *" arm64 "* ]]
+      - name: Make the icon
+        run: |
+          set -euo pipefail
+          iconset=build/yap.iconset
+          mkdir -p "$iconset"
+          for size in 16 32 128 256 512; do
+            sips -z $size $size packaging/yap.png --out "$iconset/icon_${size}x${size}.png" >/dev/null
+            double=$((size * 2))
+            sips -z $double $double packaging/yap.png --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
+          done
+          iconutil -c icns "$iconset" -o build/yap.icns
+      - name: Build the DMG
+        run: packaging/macos/build-dmg.sh build/yap
+      - name: Smoke-test the app
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          out=$(build/yap.app/Contents/MacOS/yap --version)
+          echo "$out"
+          [ "$out" = "yap $YAP_VERSION" ]
+          export YAP_CONFIG_DIR=$(mktemp -d)
+          build/yap.app/Contents/MacOS/yap & p=$!
+          sleep 10
+          if kill -0 $p; then echo 'yap is running after 10 s'; kill $p; wait $p || true; else wait $p; echo "yap exited: $?"; exit 1; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: yap-macos-universal
+          path: build/yap-*-macos-universal.dmg
+          if-no-files-found: error
+
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: nightly-2026-12-01
+          components: rust-src
+          targets: wasm32-unknown-unknown
+      - name: Version
+        run: packaging/version.sh >> "$GITHUB_ENV"
+      - name: Install dependencies
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends jq zip
+      - name: Build
+        run: tools/build-web.sh
+      - name: Zip
+        run: (cd build/web && zip -r "../yap-web-$YAP_VERSION.zip" .)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: yap-web
+          path: build/yap-web-*.zip
+          if-no-files-found: error
+      - if: github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: build/web
+
+  pages:
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    needs: web
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4
+
+  gateway:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Version
+        run: packaging/version.sh >> "$GITHUB_ENV"
+      - name: Build
+        run: cargo build --locked --release -p yap-gateway
+      - name: Package
+        run: |
+          set -euo pipefail
+          stage=build/yap-gateway-$YAP_VERSION-linux-x86_64
+          mkdir -p "$stage"
+          cp target/release/yap-gateway packaging/gateway/gateway.example.toml LICENSE "$stage/"
+          tar -C build -czf "$stage.tar.gz" "$(basename "$stage")"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: yap-gateway-linux-x86_64
+          path: build/yap-gateway-*-linux-x86_64.tar.gz
+          if-no-files-found: error
+      - if: startsWith(github.ref, 'refs/tags/v')
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - if: startsWith(github.ref, 'refs/tags/v')
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: packaging/gateway/Dockerfile
+          push: true
+          tags: |
+            ghcr.io/binpas/yap-gateway:${{ env.YAP_VERSION }}
+            ghcr.io/binpas/yap-gateway:latest
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [test, linux, windows, macos, web, gateway]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -l dist
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "yap ${GITHUB_REF_NAME#v}" --generate-notes

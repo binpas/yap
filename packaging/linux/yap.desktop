@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=yap
+GenericName=IRC Client
+Comment=Chat on IRC networks
+Exec=yap
+Icon=yap
+Terminal=false
+Categories=Network;Chat;IRCClient;
