@@ -154,7 +154,7 @@ async fn irc(
         return plain(StatusCode::TOO_MANY_REQUESTS, "too many connections");
     };
     let gateway_name = state.cfg.gateway_name.clone();
-    ws.protocols([SUBPROTOCOL]).on_upgrade(move |socket| async move {
+    ws.max_message_size(MAX_LINE_BYTES * 4).protocols([SUBPROTOCOL]).on_upgrade(move |socket| async move {
         info!(%ip, host = %network.host, port = q.port, "irc connect");
         bridge(socket, &network.host, q.port, tls, &network.webirc_password, &gateway_name, ip).await;
         info!(%ip, host = %network.host, "irc disconnect");
@@ -174,9 +174,10 @@ async fn connect_irc(host: &str, port: u16, tls: bool) -> Result<Box<dyn Io>, St
         return Ok(Box::new(tcp));
     }
     let name = rustls::pki_types::ServerName::try_from(host.to_string()).map_err(|e| e.to_string())?;
-    let stream = tokio_rustls::TlsConnector::from(tls_config()?)
-        .connect(name, tcp)
+    let handshake = tokio_rustls::TlsConnector::from(tls_config()?).connect(name, tcp);
+    let stream = tokio::time::timeout(CONNECT_TIMEOUT, handshake)
         .await
+        .map_err(|_| "TLS handshake timed out".to_string())?
         .map_err(|e| e.to_string())?;
     Ok(Box::new(stream))
 }
@@ -237,7 +238,7 @@ async fn bridge(mut socket: WebSocket, host: &str, port: u16, tls: bool, webirc:
                 Some(pos) => (&buf[..pos], true, pos + 1),
                 None => (buf, false, buf.len()),
             };
-            if line.len() + chunk.len() > MAX_LINE_BYTES {
+            if line.len() + chunk.len() > MAX_LINE_BYTES + 1 {
                 overflow = true;
                 line.clear();
             } else if !overflow {
@@ -251,7 +252,7 @@ async fn bridge(mut socket: WebSocket, host: &str, port: u16, tls: bool, webirc:
                 if line.last() == Some(&b'\r') {
                     line.pop();
                 }
-                if !line.is_empty() && ws_tx.send(WsMessage::Text(decode_line(&line).into())).await.is_err() {
+                if !line.is_empty() && line.len() <= MAX_LINE_BYTES && ws_tx.send(WsMessage::Text(decode_line(&line).into())).await.is_err() {
                     return;
                 }
             }
@@ -269,6 +270,9 @@ async fn bridge(mut socket: WebSocket, host: &str, port: u16, tls: bool, webirc:
 
 /// Filters one client line: drops `WEBIRC` and rewrites the first `USER` ident.
 fn client_line(line: &str, ident: &mut Option<String>) -> Option<String> {
+    if line.len() > MAX_LINE_BYTES || line.contains('\0') {
+        return None;
+    }
     let Ok(mut msg) = Message::parse(line) else { return None };
     match msg.command.as_str() {
         "WEBIRC" => None,
@@ -394,6 +398,8 @@ async fn media(State(state): State<Arc<AppState>>, headers: HeaderMap, Query(q):
     }
     h.insert(header::VARY, HeaderValue::from_static("Origin"));
     h.insert(header::CACHE_CONTROL, HeaderValue::from_static("public, max-age=3600"));
+    h.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static("sandbox; default-src 'none'"));
+    h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
     out
 }
 

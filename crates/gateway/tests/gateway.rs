@@ -86,9 +86,12 @@ async fn hex_ident_and_client_webirc_dropped() {
     let (server, _) = irc.accept().await.unwrap();
     let mut server = BufReader::new(server);
     ws.send(Message::text("WEBIRC evil gw 1.2.3.4 1.2.3.4\r\nNICK a")).await.unwrap();
+    let oversized = format!("NOTICE a :{}", "x".repeat(yap_core::proto::MAX_LINE_BYTES));
+    ws.send(Message::text(oversized)).await.unwrap();
     ws.send(Message::text("USER u 0 * :r")).await.unwrap();
     ws.send(Message::text("USER again 0 * :r")).await.unwrap();
     assert_eq!(read_line(&mut server).await, "NICK a\r\n");
+    // The oversized frame was dropped, but the next line still arrived.
     assert_eq!(read_line(&mut server).await, "USER 7f000001 0 * :r\r\n");
     assert_eq!(read_line(&mut server).await, "USER again 0 * :r\r\n");
 }
@@ -100,6 +103,9 @@ async fn server_line_is_one_text_frame() {
     let gw = start_gateway(port, "").await;
     let mut ws = ws_connect(gw, "127.0.0.1", port, ORIGIN).await.unwrap();
     let (mut server, _) = irc.accept().await.unwrap();
+    let max = yap_core::proto::MAX_LINE_BYTES;
+    server.write_all(format!("{}\r\n{}\r\n", "x".repeat(max + 1), "y".repeat(max)).as_bytes()).await.unwrap();
+    assert_eq!(ws.next().await.unwrap().unwrap(), Message::text("y".repeat(max)));
     server.write_all(b":s 001 me :hi\r\n").await.unwrap();
     assert_eq!(ws.next().await.unwrap().unwrap(), Message::text(":s 001 me :hi"));
     drop(server);
