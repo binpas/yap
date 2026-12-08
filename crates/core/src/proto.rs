@@ -222,6 +222,34 @@ pub fn decode_line(bytes: &[u8]) -> String {
     }
 }
 
+/// Splits `text` into PRIVMSG bodies so each line `PRIVMSG <target> :<body>` stays
+/// within `max_bytes` (the body budget is `max_bytes - target.len() - 10`, at least 1 char).
+/// Splits on UTF-8 boundaries and prefers the last space.
+pub fn split_privmsg(target: &str, text: &str, max_bytes: usize) -> Vec<String> {
+    let budget = max_bytes.saturating_sub(target.len() + 10).max(4);
+    let mut out = Vec::new();
+    let mut rest = text;
+    while rest.len() > budget {
+        let mut cut = budget;
+        while !rest.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        if cut == 0 {
+            cut = rest.chars().next().map(char::len_utf8).unwrap_or(rest.len());
+        }
+        let (head, tail) = match rest[..cut].rfind(' ') {
+            Some(space) if space > 0 => (&rest[..space], &rest[space + 1..]),
+            _ => (&rest[..cut], &rest[cut..]),
+        };
+        out.push(head.to_string());
+        rest = tail;
+    }
+    if !rest.is_empty() || out.is_empty() {
+        out.push(rest.to_string());
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -275,6 +303,19 @@ mod tests {
         let msg = Message::parse(&line).unwrap();
         assert_eq!(msg.params.len(), 15);
         assert_eq!(msg.params[14], "15 16 17");
+    }
+
+    #[test]
+    fn splits_long_text() {
+        let text = "word ".repeat(200);
+        let parts = split_privmsg("#c", text.trim_end(), 400);
+        assert!(parts.len() > 2);
+        assert!(parts.iter().all(|p| p.len() <= 400 - 12 && !p.starts_with(' ')));
+        assert_eq!(parts.join(" "), text.trim_end());
+        let wide = "é".repeat(300);
+        let parts = split_privmsg("#c", &wide, 400);
+        assert_eq!(parts.concat(), wide);
+        assert_eq!(split_privmsg("#c", "hi", 400), vec!["hi"]);
     }
 
     #[test]
