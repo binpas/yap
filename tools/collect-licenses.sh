@@ -29,6 +29,6 @@ while IFS=$'\t' read -r name manifest; do
     for notice in "$dir"/{LICENSE*,COPYING*,NOTICE*}; do
         [[ -f $notice ]] || continue
         mkdir -p "$dest/rust/$name"
-        cp -- "$notice" "$dest/rust/$name/"
+        install -m 0644 -- "$notice" "$dest/rust/$name/$(basename "$notice")"
     done
 done < "$work/crates.txt"
