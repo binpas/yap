@@ -38,3 +38,38 @@ If the page stays empty in your browser, add `?renderer=webgl` to the address. y
 ## Configuration
 
 The desktop app keeps `config.toml` and `layout.json` in your config folder (`~/.config/yap` on Linux). Set `YAP_CONFIG_DIR` to use another folder. The web app keeps them in the browser's local storage.
+
+## Web gateway
+
+The web app runs in your browser, and browsers cannot open plain IRC connections. When a network has a `wss://` address, yap connects to it directly. For all other networks, yap uses `yap-gateway`, a small server that you run yourself. It passes IRC lines between the browser and the network, and it loads link previews for the web app.
+
+The gateway connects only to the networks in its config file. Copy `packaging/gateway/gateway.example.toml`, edit it, and start the gateway:
+
+```sh
+cargo run --release -p yap-gateway -- gateway.toml
+```
+
+The config file path can also come from the `YAP_GATEWAY_CONFIG` environment variable. With no path, the gateway reads `gateway.toml` in the current folder. Set `RUST_LOG` (for example `RUST_LOG=debug`) for more log output. The gateway never writes the IRC lines to the log.
+
+Run the gateway behind HTTPS, because the web app on GitHub Pages can only connect to secure addresses. With [Caddy](https://caddyserver.com/), this Caddyfile is sufficient:
+
+```
+gw.example.org {
+    reverse_proxy 127.0.0.1:8080
+}
+```
+
+Set `trust_proxy = true` in the gateway config when it runs behind Caddy or nginx. The gateway then gets each user's IP address from the proxy. Put the address of your web app (for example `https://binpas.github.io`) in `allowed_origins`, so other web sites cannot use your gateway.
+
+In the yap web app, open **Settings** and set the gateway URL to your address, for example `https://gw.example.org`.
+
+Networks limit the number of connections from one IP address, and all users of your gateway share its address. Ask the staff of each network for a WebIRC block. Put the password they give you in `webirc_password` for that network. The network then sees the real IP address of each user. Without a WebIRC block, the gateway puts each user's IP address (in hex) in the ident field, so the network staff can still tell the users apart.
+
+### Docker
+
+```sh
+docker build -f packaging/gateway/Dockerfile -t yap-gateway .
+docker run -d -p 127.0.0.1:8080:8080 -v "$PWD/gateway.toml:/etc/yap/gateway.toml:ro" yap-gateway
+```
+
+In Docker, set `listen = "0.0.0.0:8080"` in your config file.

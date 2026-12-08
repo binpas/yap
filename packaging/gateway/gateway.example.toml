@@ -1,0 +1,30 @@
+listen = "127.0.0.1:8080"          # use "0.0.0.0:8080" in Docker
+trust_proxy = false                # true: client IP = first X-Forwarded-For entry (behind Caddy/nginx TLS)
+allowed_origins = ["https://binpas.github.io"]   # empty = any origin
+max_connections_per_ip = 5
+gateway_name = "yap"               # WEBIRC gateway field
+
+[media]
+enabled = true
+max_bytes = 20971520
+
+[[network]]
+host = "irc.libera.chat"
+ports = [6697]
+tls = true
+webirc_password = ""               # set when the network gives you a WebIRC block
+
+[[network]]
+host = "irc.oftc.net"
+ports = [6697]
+tls = true
+
+[[network]]
+host = "irc.undernet.org"
+ports = [6667, 6668, 6669, 7000]
+tls = false
+
+[[network]]
+host = "irc.quakenet.org"
+ports = [6667]
+tls = false
