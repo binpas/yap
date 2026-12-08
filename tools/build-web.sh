@@ -16,7 +16,7 @@ RUSTFLAGS="-C target-feature=+atomics,+bulk-memory,+mutable-globals \
   cargo "+$NIGHTLY" build --locked --release -Z build-std=std,panic_abort \
   --target wasm32-unknown-unknown -p yap --lib
 
-metadata="$(cargo metadata --locked --format-version 1)"
+metadata="$(cargo metadata --locked --format-version 1 --filter-platform wasm32-unknown-unknown)"
 want="$(jq -r '.packages[]|select(.name=="wasm-bindgen")|.version' <<<"$metadata")"
 have="$(wasm-bindgen --version 2>/dev/null | awk '{print $2}' || true)"
 if [[ "$have" != "$want" ]]; then
@@ -28,11 +28,14 @@ mkdir -p "$OUT/assets"
 wasm-bindgen --target web --no-typescript --out-dir "$OUT" --out-name yap \
   target/wasm32-unknown-unknown/release/yap_app.wasm
 
-cp web/index.html web/coi-serviceworker.js "$OUT/"
+cp web/index.html web/coi-serviceworker.js web/coi-serviceworker.LICENSE "$OUT/"
+cp LICENSE "$OUT/yap-GPL-3.0.txt"
+cp crates/app/fonts/OFL.txt "$OUT/IBM-Plex-OFL.txt"
 cp packaging/yap.png "$OUT/favicon.png"
 
 # gpui-kit-assets downloads its icons at run time in the browser.
-assets_dir="$(jq -r '.packages[]|select(.name=="gpui-kit-assets")|.manifest_path' <<<"$metadata" | xargs dirname)"
+assets_dir="$(dirname "$(jq -r '.packages[]|select(.name=="gpui-kit-assets")|.manifest_path' <<<"$metadata")")"
+cp "$assets_dir/LICENSE-LUCIDE" "$OUT/assets/"
 while IFS= read -r icon; do
   [[ -z "$icon" ]] && continue
   mkdir -p "$OUT/assets/$(dirname "$icon")"

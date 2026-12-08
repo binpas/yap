@@ -5,7 +5,7 @@ yap is an IRC client for Windows, macOS, Linux and the web browser.
 - Dark theme. Panels dock, split and tab, and yap remembers your layout.
 - Image links show inline and video links show a poster. You click to load a preview, or tell yap to always load previews from a site or in a channel.
 - Services support: SASL PLAIN/EXTERNAL; NickServ identify, register, verify and regain; ChanServ; Undernet X (login on connect, LOGIN with TOTP, channel commands); QuakeNet Q (CHALLENGEAUTH login, hidden host, channel commands).
-- On the desktop, passwords go in your system keyring. In the browser, yap keeps them only until you close the tab.
+- On the desktop, passwords go in your system keyring. The browser keeps them in memory until you reload or close the tab.
 
 ## Build
 
@@ -34,6 +34,12 @@ If the page stays empty in your browser, add `?renderer=webgl` to the address. y
 
 - Linux AppImage: `make appimage` (needs `appimagetool`; set `APPIMAGETOOL` to its path).
 - Windows, macOS and the web app are built by `.github/workflows/build.yml`.
+
+## QuakeNet
+
+Select **QuakeNet** in **Add Network** to use `irc.quakenet.org:6667` and Q services. Enter your Q account and password to log in at connect time. After you connect, you can open the login form with `/auth` or **Q Login** in the Services panel. `/q <command>` sends a command to Q. Use **Register** in the Services panel to [create a Q account](https://www.quakenet.org/help/q/how-to-register-an-account-with-q).
+
+The preset does not encrypt the connection. [CHALLENGEAUTH](https://www.quakenet.org/development/challengeauth) uses HMAC-SHA-256 so yap does not send your password; it does not encrypt the rest of the IRC traffic. The **Hide my host** option requests `+x` after login. Select **None** under **Login** if you do not have a Q account.
 
 ## Configuration
 

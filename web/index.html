@@ -9,6 +9,20 @@
 <script src="coi-serviceworker.js"></script>
 </head>
 <body style="margin:0;background:#16161a;height:100vh">
-<script type="module">import init from './yap.js'; init();</script>
+<p id="status" style="padding:1rem;color:#eaeaf0;font:1rem system-ui" role="status">Preparing yap…</p>
+<script type="module">
+const status = document.querySelector('#status');
+if (crossOriginIsolated) {
+  try {
+    const { default: init } = await import('./yap.js');
+    await init();
+    status.remove();
+  } catch (error) {
+    status.textContent = `Cannot start yap: ${error}`;
+  }
+} else {
+  status.textContent = 'Preparing browser isolation. If this page does not reload, open it over HTTPS or localhost and allow service workers.';
+}
+</script>
 </body>
 </html>
