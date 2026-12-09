@@ -302,6 +302,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: dist
+          pattern: yap-*
           merge-multiple: true
       - name: Install Minisign
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends minisign
