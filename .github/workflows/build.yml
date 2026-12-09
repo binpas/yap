@@ -317,7 +317,7 @@ jobs:
           YAP_UPDATE_KEY: ${{ secrets.YAP_UPDATE_KEY }}
         run: |
           if [[ -z "$YAP_UPDATE_KEY" ]]; then
-            echo "::error::Set the YAP_UPDATE_KEY repository secret to the unencrypted yap Minisign secret key file"
+            echo "::error::Set the YAP_UPDATE_KEY repository secret to the passwordless yap Minisign secret key file"
             exit 1
           fi
           umask 077
@@ -325,7 +325,8 @@ jobs:
           trap 'rm -f -- "$key"' EXIT
           printf '%s\n' "$YAP_UPDATE_KEY" > "$key"
           unset YAP_UPDATE_KEY
-          minisign -S -s "$key" -m dist/update.json -t "yap ${GITHUB_REF_NAME#v}" </dev/null
+          # The rsign key is encrypted with an empty password; minisign reads it from stdin.
+          printf '\n' | minisign -S -s "$key" -m dist/update.json -t "yap ${GITHUB_REF_NAME#v}"
           minisign -V -p packaging/update.pub -m dist/update.json
       - name: Publish the release
         env:
