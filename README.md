@@ -35,6 +35,16 @@ If the page stays empty in your browser, add `?renderer=webgl` to the address. y
 - Linux AppImage: `make appimage` (needs `appimagetool`; set `APPIMAGETOOL` to its path).
 - Windows, macOS and the web app are built by `.github/workflows/build.yml`.
 
+### Updates
+
+The desktop app checks for a signed GitHub release when it starts, at most once per day after a successful check. You can turn this off in **Settings**, or check manually from **Help → Check for Updates…**. Nothing installs until you choose **Update and Restart**.
+
+- A Linux AppImage replaces itself and restarts. The file must be in a folder you can write to.
+- A Windows setup install runs the new installer and restarts. A portable zip does not install updates in place.
+- On macOS, download the new DMG from the update dialog and replace the app yourself. Source builds also update manually. The browser app updates through the website.
+
+**Release setup:** Add the complete two-line, passwordless yap Minisign private key file as the `YAP_UPDATE_KEY` Actions secret on `binpas/yap`. It must match `packaging/update.pub`. Do not use the fwidi key or commit the private key. Tag builds sign the update manifest and verify the signature before publishing installers. Every in-app install checks both the manifest signature and the downloaded installer's size and SHA-256.
+
 ## QuakeNet
 
 Select **QuakeNet** in **Add Network** to use `irc.quakenet.org:6667` and Q services. Enter your Q account and password to log in at connect time. After you connect, you can open the login form with `/auth` or **Q Login** in the Services panel. `/q <command>` sends a command to Q. Use **Register** in the Services panel to [create a Q account](https://www.quakenet.org/help/q/how-to-register-an-account-with-q).

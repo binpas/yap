@@ -15,6 +15,8 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      - name: Update manifest tests
+        run: python3 -B packaging/test_update_manifest.py
       - uses: dtolnay/rust-toolchain@stable
       - name: Install dependencies
         run: packaging/linux/install-build-deps.sh
@@ -291,7 +293,7 @@ jobs:
   release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [test, linux, windows, macos, web, gateway]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
       contents: write
@@ -301,9 +303,32 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+      - name: Install Minisign
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends minisign
+      - name: Generate the update manifest
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          base="https://github.com/$GITHUB_REPOSITORY/releases"
+          python3 packaging/update_manifest.py "$version" dist \
+            "$base/download/$GITHUB_REF_NAME" "$base/tag/$GITHUB_REF_NAME" > dist/update.json
+      - name: Sign and verify the update manifest
+        env:
+          YAP_UPDATE_KEY: ${{ secrets.YAP_UPDATE_KEY }}
+        run: |
+          if [[ -z "$YAP_UPDATE_KEY" ]]; then
+            echo "::error::Set the YAP_UPDATE_KEY repository secret to the unencrypted yap Minisign secret key file"
+            exit 1
+          fi
+          umask 077
+          key=$(mktemp "$RUNNER_TEMP/yap-update-key.XXXXXXXX")
+          trap 'rm -f -- "$key"' EXIT
+          printf '%s\n' "$YAP_UPDATE_KEY" > "$key"
+          unset YAP_UPDATE_KEY
+          minisign -S -s "$key" -m dist/update.json -t "yap ${GITHUB_REF_NAME#v}" </dev/null
+          minisign -V -p packaging/update.pub -m dist/update.json
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           ls -l dist
-          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "yap ${GITHUB_REF_NAME#v}" --generate-notes
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --repo "$GITHUB_REPOSITORY" --title "yap ${GITHUB_REF_NAME#v}" --generate-notes

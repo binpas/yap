@@ -25,6 +25,7 @@ AppSupportURL=https://github.com/binpas/yap/issues
 DefaultDirName={autopf}\yap
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
+; Inno's dialog override also permits explicit /CURRENTUSER and /ALLUSERS.
 PrivilegesRequiredOverridesAllowed=dialog
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
@@ -49,3 +50,11 @@ Name: "{autodesktop}\yap"; Filename: "{app}\yap.exe"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\yap.exe"; Description: "{cm:LaunchProgram,yap}"; Flags: nowait postinstall skipifsilent
+; A silent update requests /RELAUNCH=1. Ordinary installs keep the checkbox above.
+Filename: "{app}\yap.exe"; WorkingDir: "{app}"; Flags: nowait runasoriginaluser; Check: Relaunching
+
+[Code]
+function Relaunching: Boolean;
+begin
+  Result := WizardSilent and (ExpandConstant('{param:relaunch|0}') = '1');
+end;

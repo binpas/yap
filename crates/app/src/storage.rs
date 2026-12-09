@@ -36,6 +36,16 @@ pub fn save_layout(json: &str) -> Result<(), String> {
 }
 
 #[cfg(not(target_family = "wasm"))]
+pub fn last_update_check() -> Option<u64> {
+    backend::read("last-update-check")?.trim().parse().ok()
+}
+
+#[cfg(not(target_family = "wasm"))]
+pub fn save_update_check(seconds: u64) -> Result<(), String> {
+    backend::write("last-update-check", &seconds.to_string())
+}
+
+#[cfg(not(target_family = "wasm"))]
 mod backend {
     use std::path::PathBuf;
 

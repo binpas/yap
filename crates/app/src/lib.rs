@@ -8,6 +8,8 @@ mod net;
 mod secrets;
 mod storage;
 mod theme;
+#[cfg(not(target_family = "wasm"))]
+mod update;
 mod workspace;
 
 mod panels {
@@ -57,6 +59,9 @@ gpui_kit::actions!(
         HistoryNext
     ]
 );
+
+#[cfg(not(target_family = "wasm"))]
+gpui_kit::actions!(yap, [CheckForUpdates]);
 
 fn initialize(config: Config, connector: Rc<dyn Connector>, cx: &mut App) {
     gpui_kit::init(cx);
@@ -118,7 +123,9 @@ fn boot(cx: &mut App) {
             true
         });
         workspace::with_workspace(window, cx, |workspace, window, cx| {
-            workspace.autoconnect(window, cx)
+            workspace.autoconnect(window, cx);
+            #[cfg(not(target_family = "wasm"))]
+            workspace.check_updates_at_startup(window, cx);
         });
         workspace
     });

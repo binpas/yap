@@ -26,11 +26,12 @@ impl Default for Config {
 #[serde(default)]
 pub struct UiConfig {
     pub timestamp_format: String,
+    pub check_updates: bool,
 }
 
 impl Default for UiConfig {
     fn default() -> Self {
-        UiConfig { timestamp_format: "%H:%M".into() }
+        UiConfig { timestamp_format: "%H:%M".into(), check_updates: true }
     }
 }
 

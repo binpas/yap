@@ -45,13 +45,18 @@ pub fn open(
             title: "Settings".into(),
             message: note,
             fields,
-            check: None,
+            check: (!web).then(|| {
+                (
+                    "Check for updates automatically".into(),
+                    config.ui.check_updates,
+                )
+            }),
             ok: "Save".into(),
             danger: false,
         },
         window,
         cx,
-        move |values, _, window, cx| {
+        move |values, check_updates, window, cx| {
             let mut config = base;
             let format = values[0].trim();
             config.ui.timestamp_format = if format.is_empty() {
@@ -71,6 +76,7 @@ pub fn open(
                 config.web.gateway_url = values[3].trim().trim_end_matches('/').to_string();
             } else {
                 config.media.player = values[3].trim().to_string();
+                config.ui.check_updates = check_updates;
             }
             on_save(config, window, cx);
         },

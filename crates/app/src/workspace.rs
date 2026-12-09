@@ -1,5 +1,8 @@
 use std::time::Duration;
 
+#[cfg(not(target_family = "wasm"))]
+mod updates;
+
 use gpui_kit::component::dock::{
     DockArea, DockAreaState, DockEvent, DockLayout, DockPlacement, DockSkin, InsertTarget, PanelId,
     PanelInfo, panel_handle, register_panel,
@@ -36,6 +39,8 @@ pub(crate) struct Workspace {
     menu_bar: Entity<AppMenuBar>,
     client: Entity<Client>,
     save_task: Option<Task<()>>,
+    #[cfg(not(target_family = "wasm"))]
+    updates: updates::UpdateStatus,
     _subscriptions: [Subscription; 2],
 }
 
@@ -112,6 +117,8 @@ impl Workspace {
             menu_bar,
             client,
             save_task: None,
+            #[cfg(not(target_family = "wasm"))]
+            updates: updates::UpdateStatus::default(),
             _subscriptions: [dock_changed, events],
         };
         let restored = layout.map(|text| -> Result<(), String> {
@@ -693,19 +700,28 @@ fn menus() -> Vec<Menu> {
             MenuItem::separator(),
             action("Reset Layout", ResetLayout),
         ]),
-        Menu::new("Help").items(vec![action("About yap", About)]),
+        Menu::new("Help").items(vec![
+            #[cfg(not(target_family = "wasm"))]
+            action("Check for Updates…", crate::CheckForUpdates),
+            action("About yap", About),
+        ]),
     ]
 }
 
 impl Render for Workspace {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        v_flex()
+        let root = v_flex()
             .id("yap-workspace")
             .size_full()
             .bg(theme.background)
             .text_color(theme.foreground)
-            .font_family(theme.font_family.clone())
+            .font_family(theme.font_family.clone());
+        #[cfg(not(target_family = "wasm"))]
+        let root = root.on_action(cx.listener(|this, _: &crate::CheckForUpdates, window, cx| {
+            this.manual_update_check(window, cx);
+        }));
+        let root = root
             .children((!cfg!(target_os = "macos")).then(|| {
                 div()
                     .w_full()
@@ -720,69 +736,69 @@ impl Render for Workspace {
                     .min_h_0()
                     .w_full()
                     .child(self.dock.clone()),
+            );
+        #[cfg(not(target_family = "wasm"))]
+        let root = root.children(self.update_status(cx));
+        root.on_action(
+            cx.listener(|this, _: &AddNetwork, window, cx| this.network_dialog(None, window, cx)),
+        )
+        .on_action(
+            cx.listener(|this, _: &Settings, window, cx| this.settings(None, None, window, cx)),
+        )
+        .on_action(cx.listener(|this, _: &Quit, window, cx| {
+            if let Err(error) = this.save_layout(cx) {
+                window.push_notification(format!("Layout not saved: {error}"), cx);
+            }
+            if cfg!(target_family = "wasm") {
+                window.push_notification("Close this tab to quit yap.", cx);
+            } else {
+                cx.quit();
+            }
+        }))
+        .on_action(cx.listener(|this, _: &Connect, window, cx| {
+            if let Some(id) = this.selected_network(cx) {
+                this.connect(id, window, cx);
+            }
+        }))
+        .on_action(cx.listener(|this, _: &Disconnect, _, cx| {
+            if let Some(id) = this.selected_network(cx) {
+                this.client
+                    .update(cx, |client, cx| client.disconnect(id, None, cx));
+            }
+        }))
+        .on_action(cx.listener(|this, _: &EditNetwork, window, cx| {
+            if let Some(id) = this.selected_network(cx) {
+                this.network_dialog(Some(id), window, cx);
+            }
+        }))
+        .on_action(cx.listener(|this, _: &RemoveNetwork, window, cx| {
+            if let Some(id) = this.selected_network(cx) {
+                this.remove_network(id, window, cx);
+            }
+        }))
+        .on_action(cx.listener(|this, _: &ShowNetworks, window, cx| {
+            this.show(DockPlacement::Left, NetworksPanel::new, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &ShowUsers, window, cx| {
+            this.show(DockPlacement::Right, UsersPanel::new, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &ShowServices, window, cx| {
+            this.show(DockPlacement::Right, ServicesPanel::new, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &ShowMedia, window, cx| {
+            this.show(DockPlacement::Right, MediaPanel::new, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &ResetLayout, window, cx| {
+            this.default_layout(window, cx);
+            this.schedule_save(window, cx);
+        }))
+        .on_action(cx.listener(|_, _: &About, window, cx| {
+            dialogs::info(
+                concat!("yap ", env!("CARGO_PKG_VERSION")),
+                "An IRC client. Licensed under GNU GPL version 3 only.",
+                window,
+                cx,
             )
-            .on_action(
-                cx.listener(|this, _: &AddNetwork, window, cx| {
-                    this.network_dialog(None, window, cx)
-                }),
-            )
-            .on_action(
-                cx.listener(|this, _: &Settings, window, cx| this.settings(None, None, window, cx)),
-            )
-            .on_action(cx.listener(|this, _: &Quit, window, cx| {
-                if let Err(error) = this.save_layout(cx) {
-                    window.push_notification(format!("Layout not saved: {error}"), cx);
-                }
-                if cfg!(target_family = "wasm") {
-                    window.push_notification("Close this tab to quit yap.", cx);
-                } else {
-                    cx.quit();
-                }
-            }))
-            .on_action(cx.listener(|this, _: &Connect, window, cx| {
-                if let Some(id) = this.selected_network(cx) {
-                    this.connect(id, window, cx);
-                }
-            }))
-            .on_action(cx.listener(|this, _: &Disconnect, _, cx| {
-                if let Some(id) = this.selected_network(cx) {
-                    this.client
-                        .update(cx, |client, cx| client.disconnect(id, None, cx));
-                }
-            }))
-            .on_action(cx.listener(|this, _: &EditNetwork, window, cx| {
-                if let Some(id) = this.selected_network(cx) {
-                    this.network_dialog(Some(id), window, cx);
-                }
-            }))
-            .on_action(cx.listener(|this, _: &RemoveNetwork, window, cx| {
-                if let Some(id) = this.selected_network(cx) {
-                    this.remove_network(id, window, cx);
-                }
-            }))
-            .on_action(cx.listener(|this, _: &ShowNetworks, window, cx| {
-                this.show(DockPlacement::Left, NetworksPanel::new, window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &ShowUsers, window, cx| {
-                this.show(DockPlacement::Right, UsersPanel::new, window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &ShowServices, window, cx| {
-                this.show(DockPlacement::Right, ServicesPanel::new, window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &ShowMedia, window, cx| {
-                this.show(DockPlacement::Right, MediaPanel::new, window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &ResetLayout, window, cx| {
-                this.default_layout(window, cx);
-                this.schedule_save(window, cx);
-            }))
-            .on_action(cx.listener(|_, _: &About, window, cx| {
-                dialogs::info(
-                    concat!("yap ", env!("CARGO_PKG_VERSION")),
-                    "An IRC client. Licensed under GNU GPL version 3 only.",
-                    window,
-                    cx,
-                )
-            }))
+        }))
     }
 }
