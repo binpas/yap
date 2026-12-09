@@ -38,6 +38,9 @@ pub(crate) struct Workspace {
     dock: Entity<DockArea>,
     menu_bar: Entity<AppMenuBar>,
     client: Entity<Client>,
+    /// Keeps action dispatch inside the workspace when no panel or input has focus. macOS shows no in-window menu
+    /// bar, so after launch nothing else in the window is focused and menu actions would reach no listener.
+    focus: FocusHandle,
     save_task: Option<Task<()>>,
     #[cfg(not(target_family = "wasm"))]
     updates: updates::UpdateStatus,
@@ -116,6 +119,7 @@ impl Workspace {
             dock,
             menu_bar,
             client,
+            focus: cx.focus_handle(),
             save_task: None,
             #[cfg(not(target_family = "wasm"))]
             updates: updates::UpdateStatus::default(),
@@ -709,10 +713,14 @@ fn menus() -> Vec<Menu> {
 }
 
 impl Render for Workspace {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if window.focused(cx).is_none() {
+            window.focus(&self.focus, cx);
+        }
         let theme = cx.theme();
         let root = v_flex()
             .id("yap-workspace")
+            .track_focus(&self.focus)
             .size_full()
             .bg(theme.background)
             .text_color(theme.foreground)

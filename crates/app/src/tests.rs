@@ -1,5 +1,6 @@
 use std::{cell::RefCell, rc::Rc};
 
+use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, TestAppContext, WindowOptions};
 use yap_core::config::{Config, NetworkConfig};
@@ -85,6 +86,47 @@ fn joins_channel_and_lists_an_unloaded_image(cx: &mut TestAppContext) {
             .try_find("network-buffer-1-#yap")
             .expect("channel row");
         assert!(row.visible() && row.bounds().size.height > gpui_kit::px(0.));
+    })
+    .unwrap();
+}
+
+/// macOS has no in-window menu bar, so nothing in the window has focus after launch. Actions from the native
+/// menus and from buttons must still reach the workspace.
+#[gpui_kit::test]
+fn add_network_opens_a_dialog_without_focus(cx: &mut TestAppContext) {
+    let (window, _workspace) = cx.update(|cx| {
+        initialize(Config::default(), Rc::new(FakeConnector::default()), cx);
+        let opened = gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| Workspace::new(None, None, window, cx))
+        })
+        .unwrap();
+        opened
+    });
+    for id in ["welcome-add-network", "networks-add"] {
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.blur(cx);
+            window.render_frame(cx);
+            window.click(id, cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            assert!(window.has_active_dialog(cx), "{id} opened no dialog");
+            window.close_all_dialogs(cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    }
+    cx.update_window(window, |_, window, cx| {
+        window.blur(cx);
+        window.render_frame(cx);
+        window.dispatch_action(Box::new(crate::AddNetwork), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        assert!(window.has_active_dialog(cx), "menu action opened no dialog")
     })
     .unwrap();
 }
