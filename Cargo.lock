@@ -9444,7 +9444,7 @@ checksum = "7a5a4b21e1a62b67a2970e6831bc091d7b87e119e7f9791aef9702e3bef04448"
 
 [[package]]
 name = "yap"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "async-channel",
  "chrono",
@@ -9478,7 +9478,7 @@ dependencies = [
 
 [[package]]
 name = "yap-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -9493,7 +9493,7 @@ dependencies = [
 
 [[package]]
 name = "yap-gateway"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "axum",
  "futures-util",
